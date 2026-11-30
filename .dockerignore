@@ -1,6 +1,11 @@
 target/
 .git/
+.github/
 .idea/
 .vscode/
 .env
 *.iml
+AGENTS.md
+DIRECTIVE.md
+HELP.md
+*.local.md

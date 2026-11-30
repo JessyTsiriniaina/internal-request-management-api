@@ -15,6 +15,30 @@
     <version>0.0.1-SNAPSHOT</version>
     <name>internal-request-management-api</name>
     <description>Internal Request Management API — role-based workflow for leave/equipment/purchase/IT requests</description>
+    <url>https://github.com/JessyTsiriniaina/internal-request-management-api</url>
+
+    <licenses>
+        <license>
+            <name>MIT License</name>
+            <url>https://opensource.org/licenses/MIT</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
+    <developers>
+        <developer>
+            <id>JessyTsiriniaina</id>
+            <name>Jessy Tsiriniaina</name>
+            <url>https://github.com/JessyTsiriniaina</url>
+        </developer>
+    </developers>
+
+    <scm>
+        <connection>scm:git:git@github.com:JessyTsiriniaina/internal-request-management-api.git</connection>
+        <developerConnection>scm:git:git@github.com:JessyTsiriniaina/internal-request-management-api.git</developerConnection>
+        <url>https://github.com/JessyTsiriniaina/internal-request-management-api</url>
+        <tag>HEAD</tag>
+    </scm>
 
     <properties>
         <java.version>25</java.version>
