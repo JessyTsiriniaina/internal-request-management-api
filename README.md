@@ -189,7 +189,7 @@ supprimer le volume de données).
 ./mvnw test
 ```
 
-La suite compte **51 tests** : unitaires (services, JUnit 5 + Mockito) et d'intégration
+La suite compte **57 tests** : unitaires (services, JUnit 5 + Mockito) et d'intégration
 (`MockMvc` + JWT réels, transactions annulées après chaque test). Elle nécessite une base
 PostgreSQL locale dédiée, créée une fois :
 
