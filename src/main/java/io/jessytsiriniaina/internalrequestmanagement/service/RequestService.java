@@ -20,8 +20,10 @@ import io.jessytsiriniaina.internalrequestmanagement.repository.RequestCommentRe
 import io.jessytsiriniaina.internalrequestmanagement.repository.RequestRepository;
 import io.jessytsiriniaina.internalrequestmanagement.repository.RequestTypeRepository;
 import io.jessytsiriniaina.internalrequestmanagement.repository.UserRepository;
+import io.jessytsiriniaina.internalrequestmanagement.security.RequestAccessGuard;
 import io.jessytsiriniaina.internalrequestmanagement.security.UserPrincipal;
 import io.jessytsiriniaina.internalrequestmanagement.specification.RequestSpecification;
+import io.jessytsiriniaina.internalrequestmanagement.validation.PageableValidator;
 import java.time.Instant;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -84,29 +86,19 @@ public class RequestService {
         return RequestMapper.toResponse(saved);
     }
 
-    // Backward compat overload
-    public RequestResponseDto create(CreateRequestDto dto) {
-        return create(dto, null);
-    }
-
     @Transactional(readOnly = true)
     public RequestResponseDto findById(Long id, UserPrincipal principal) {
         Request request =
                 requestRepository
                         .findByIdAndDeletedFalse(id)
                         .orElseThrow(() -> new ResourceNotFoundException("Request not found: " + id));
-        enforceReadAccess(request, principal);
+        RequestAccessGuard.checkReadAccess(request, principal);
         java.util.List<RequestComment> allComments =
                 requestCommentRepository.findByRequestIdAndDeletedFalseOrderByCreatedAtAsc(id);
         long count = requestCommentRepository.countByRequestIdAndDeletedFalse(id);
         java.util.List<RequestComment> preview =
                 allComments.size() > 10 ? allComments.subList(Math.max(0, allComments.size() - 10), allComments.size()) : allComments;
         return RequestMapper.toResponse(request, preview, count);
-    }
-
-    @Transactional(readOnly = true)
-    public RequestResponseDto findById(Long id) {
-        return findById(id, null);
     }
 
     @Transactional(readOnly = true)
@@ -120,6 +112,10 @@ public class RequestService {
             Boolean includeDeleted,
             Pageable pageable,
             UserPrincipal principal) {
+
+        RequestAccessGuard.checkListScope(principal);
+        RequestAccessGuard.checkIncludeDeleted(includeDeleted, principal);
+        PageableValidator.validate(pageable, PageableValidator.REQUEST_SORT);
 
         // R4 scoping: enforce principal-based filter
         Long effectiveCreatedById = createdById;
@@ -144,19 +140,6 @@ public class RequestService {
         });
     }
 
-    @Transactional(readOnly = true)
-    public Page<RequestResponseDto> findAll(
-            RequestStatus status,
-            RequestPriority priority,
-            Long typeId,
-            Long createdById,
-            Long assignedToId,
-            String department,
-            Boolean includeDeleted,
-            Pageable pageable) {
-        return findAll(status, priority, typeId, createdById, assignedToId, department, includeDeleted, pageable, null);
-    }
-
     public RequestResponseDto update(Long id, UpdateRequestDto dto, UserPrincipal principal) {
         Request request =
                 requestRepository
@@ -172,11 +155,16 @@ public class RequestService {
             throw new BusinessException(HttpStatus.CONFLICT, "Cannot modify a deleted request");
         }
 
-        // Ownership check for EMPLOYEE
-        if (principal != null && principal.getRole() == UserRole.EMPLOYEE) {
+        // Ownership / department scope
+        if (principal == null) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "Authentication required");
+        }
+        if (principal.getRole() == UserRole.EMPLOYEE) {
             if (!request.getCreatedBy().getId().equals(principal.getId())) {
                 throw new BusinessException(HttpStatus.FORBIDDEN, "You can only modify your own requests");
             }
+        } else if (principal.getRole() == UserRole.MANAGER) {
+            RequestAccessGuard.checkManageAccess(request, principal);
         }
 
         RequestType type =
@@ -205,14 +193,11 @@ public class RequestService {
         return RequestMapper.toResponse(saved);
     }
 
-    public RequestResponseDto update(Long id, UpdateRequestDto dto) {
-        return update(id, dto, null);
-    }
-
     // --- Workflow: strict state machine PENDING -> IN_PROGRESS -> APPROVED|REJECTED ; PENDING|IN_PROGRESS -> CANCELLED ---
 
-    public RequestResponseDto startProgress(Long id) {
+    public RequestResponseDto startProgress(Long id, UserPrincipal principal) {
         Request request = getActiveOrThrow(id);
+        RequestAccessGuard.checkManageAccess(request, principal);
         if (request.getStatus() != RequestStatus.PENDING) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
@@ -223,8 +208,9 @@ public class RequestService {
         return RequestMapper.toResponse(requestRepository.save(request));
     }
 
-    public RequestResponseDto approve(Long id) {
+    public RequestResponseDto approve(Long id, UserPrincipal principal) {
         Request request = getActiveOrThrow(id);
+        RequestAccessGuard.checkManageAccess(request, principal);
         if (request.getStatus() != RequestStatus.IN_PROGRESS) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
@@ -232,12 +218,13 @@ public class RequestService {
         }
         request.setStatus(RequestStatus.APPROVED);
         request.setApprovedAt(Instant.now());
-        addSystemComment(request, "Request approved");
+        addSystemComment(request, "Request approved", principal);
         return RequestMapper.toResponse(requestRepository.save(request));
     }
 
-    public RequestResponseDto reject(Long id, RejectRequestDto dto) {
+    public RequestResponseDto reject(Long id, RejectRequestDto dto, UserPrincipal principal) {
         Request request = getActiveOrThrow(id);
+        RequestAccessGuard.checkManageAccess(request, principal);
         if (request.getStatus() != RequestStatus.IN_PROGRESS) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
@@ -246,12 +233,13 @@ public class RequestService {
         request.setStatus(RequestStatus.REJECTED);
         request.setRejectionReason(dto.reason());
         request.setRejectedAt(Instant.now());
-        addSystemComment(request, "Rejected: " + dto.reason());
+        addSystemComment(request, "Rejected: " + dto.reason(), principal);
         return RequestMapper.toResponse(requestRepository.save(request));
     }
 
-    public RequestResponseDto assign(Long id, AssignRequestDto dto) {
+    public RequestResponseDto assign(Long id, AssignRequestDto dto, UserPrincipal principal) {
         Request request = getActiveOrThrow(id);
+        RequestAccessGuard.checkManageAccess(request, principal);
         if (request.isDeleted()) {
             throw new BusinessException(HttpStatus.CONFLICT, "Cannot assign a deleted request");
         }
@@ -266,7 +254,8 @@ public class RequestService {
                         .findById(dto.assignedToId())
                         .orElseThrow(() -> new ResourceNotFoundException("User not found (assignedTo): " + dto.assignedToId()));
         request.setAssignedTo(assignee);
-        addSystemComment(request, "Assigned to " + assignee.getName() + " (" + assignee.getEmail() + ")");
+        addSystemComment(
+                request, "Assigned to " + assignee.getName() + " (" + assignee.getEmail() + ")", principal);
         return RequestMapper.toResponse(requestRepository.save(request));
     }
 
@@ -286,12 +275,8 @@ public class RequestService {
         request.setStatus(RequestStatus.CANCELLED);
         request.setCancellationReason(dto.reason());
         request.setCancelledAt(Instant.now());
-        addSystemComment(request, "Cancelled: " + dto.reason());
+        addSystemComment(request, "Cancelled: " + dto.reason(), principal);
         return RequestMapper.toResponse(requestRepository.save(request));
-    }
-
-    public RequestResponseDto cancel(Long id, CancelRequestDto dto) {
-        return cancel(id, dto, null);
     }
 
     // --- helpers ---
@@ -307,37 +292,28 @@ public class RequestService {
         return request;
     }
 
-    private void enforceReadAccess(Request request, UserPrincipal principal) {
-        if (principal == null) return;
-        if (principal.getRole() == UserRole.ADMIN) return;
-        if (principal.getRole() == UserRole.MANAGER) {
-            Long deptId = principal.getDepartmentId();
-            if (deptId == null) return;
-            User creator = request.getCreatedBy();
-            if (creator.getDepartment() != null && deptId.equals(creator.getDepartment().getId())) return;
-            // Also allow if manager is assignee or creator
-            if (request.getCreatedBy().getId().equals(principal.getId())) return;
-            if (request.getAssignedTo() != null && request.getAssignedTo().getId().equals(principal.getId())) return;
-            throw new BusinessException(HttpStatus.FORBIDDEN, "Managers can only view requests from their department");
-        }
-        // EMPLOYEE
-        if (!request.getCreatedBy().getId().equals(principal.getId())) {
-            // Allow if assignedTo is the employee
-            if (request.getAssignedTo() != null && request.getAssignedTo().getId().equals(principal.getId())) return;
-            throw new BusinessException(HttpStatus.FORBIDDEN, "You can only view your own requests");
-        }
-    }
-
     private void validateUrgent(RequestPriority priority, String description) {
         if (priority == RequestPriority.URGENT && (description == null || description.isBlank())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "URGENT requests must have a justification (description)");
         }
     }
 
-    private void addSystemComment(Request request, String content) {
-        User author = request.getCreatedBy();
+    private void addSystemComment(Request request, String content, UserPrincipal principal) {
+        User author = resolveActor(request, principal);
         RequestComment comment = new RequestComment(content, request, author);
         request.getComments().add(comment);
+    }
+
+    private User resolveActor(Request request, UserPrincipal principal) {
+        if (principal == null) {
+            return request.getCreatedBy();
+        }
+        if (request.getCreatedBy() != null && request.getCreatedBy().getId().equals(principal.getId())) {
+            return request.getCreatedBy();
+        }
+        return userRepository
+                .findById(principal.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("User not found (actor): " + principal.getId()));
     }
 
     public void delete(Long id, UserPrincipal principal) {
@@ -345,16 +321,21 @@ public class RequestService {
                 requestRepository
                         .findByIdAndDeletedFalse(id)
                         .orElseThrow(() -> new ResourceNotFoundException("Request not found: " + id));
-        if (principal != null && principal.getRole() == UserRole.EMPLOYEE) {
+        if (request.getStatus() != RequestStatus.PENDING) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT, "Only PENDING requests can be deleted (current: " + request.getStatus() + ")");
+        }
+        if (principal == null) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "Authentication required");
+        }
+        if (principal.getRole() == UserRole.EMPLOYEE) {
             if (!request.getCreatedBy().getId().equals(principal.getId())) {
                 throw new BusinessException(HttpStatus.FORBIDDEN, "You can only delete your own requests");
             }
+        } else if (principal.getRole() == UserRole.MANAGER) {
+            RequestAccessGuard.checkManageAccess(request, principal);
         }
         request.softDelete();
         requestRepository.save(request);
-    }
-
-    public void delete(Long id) {
-        delete(id, null);
     }
 }

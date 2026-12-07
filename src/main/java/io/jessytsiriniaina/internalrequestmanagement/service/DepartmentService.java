@@ -8,6 +8,7 @@ import io.jessytsiriniaina.internalrequestmanagement.exception.BusinessException
 import io.jessytsiriniaina.internalrequestmanagement.exception.ResourceNotFoundException;
 import io.jessytsiriniaina.internalrequestmanagement.mapper.DepartmentMapper;
 import io.jessytsiriniaina.internalrequestmanagement.repository.DepartmentRepository;
+import io.jessytsiriniaina.internalrequestmanagement.validation.PageableValidator;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -50,6 +51,7 @@ public class DepartmentService {
 
     @Transactional(readOnly = true)
     public Page<DepartmentResponseDto> findAll(Pageable pageable) {
+        PageableValidator.validate(pageable, PageableValidator.DEPARTMENT_SORT);
         return departmentRepository.findAll(pageable).map(DepartmentMapper::toResponse);
     }
 

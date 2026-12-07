@@ -63,14 +63,17 @@ public class RequestCommentController {
     @Operation(summary = "List comments", description = "Paginated comments of a request, oldest first by default.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Page of comments."),
+            @ApiResponse(responseCode = "400", description = "Invalid sort property."),
             @ApiResponse(responseCode = "401", description = "Missing or invalid JWT."),
+            @ApiResponse(responseCode = "403", description = "Outside request read scope, or non-ADMIN includeDeleted."),
             @ApiResponse(responseCode = "404", description = "Request not found.")
     })
     public ResponseEntity<Page<RequestCommentResponseDto>> findAll(
             @Parameter(description = "Request id", example = "1") @PathVariable Long requestId,
             @Parameter(description = "Include soft-deleted comments", example = "false") @RequestParam(required = false, defaultValue = "false") Boolean includeDeleted,
-            @ParameterObject @PageableDefault(size = 10, sort = "createdAt") Pageable pageable) {
-        Page<RequestCommentResponseDto> page = requestCommentService.findAll(requestId, includeDeleted, pageable);
+            @ParameterObject @PageableDefault(size = 10, sort = "createdAt") Pageable pageable,
+            @Parameter(hidden = true) @AuthenticationPrincipal UserPrincipal principal) {
+        Page<RequestCommentResponseDto> page = requestCommentService.findAll(requestId, includeDeleted, pageable, principal);
         return ResponseEntity.ok(page);
     }
 

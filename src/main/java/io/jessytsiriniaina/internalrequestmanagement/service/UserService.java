@@ -12,6 +12,7 @@ import io.jessytsiriniaina.internalrequestmanagement.mapper.UserMapper;
 import io.jessytsiriniaina.internalrequestmanagement.repository.DepartmentRepository;
 import io.jessytsiriniaina.internalrequestmanagement.repository.UserRepository;
 import io.jessytsiriniaina.internalrequestmanagement.security.UserPrincipal;
+import io.jessytsiriniaina.internalrequestmanagement.validation.PageableValidator;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -42,6 +43,7 @@ public class UserService {
 
     @Transactional(readOnly = true)
     public Page<UserResponseDto> findAll(Pageable pageable) {
+        PageableValidator.validate(pageable, PageableValidator.USER_SORT);
         return userRepository.findAll(pageable).map(UserMapper::toResponse);
     }
 

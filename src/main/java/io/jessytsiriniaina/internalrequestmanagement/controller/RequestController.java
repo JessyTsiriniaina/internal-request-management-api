@@ -72,7 +72,8 @@ public class RequestController {
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Page of requests."),
             @ApiResponse(responseCode = "400", description = "Invalid filter value, e.g. ?status=FOO."),
-            @ApiResponse(responseCode = "401", description = "Missing or invalid JWT.")
+            @ApiResponse(responseCode = "401", description = "Missing or invalid JWT."),
+            @ApiResponse(responseCode = "403", description = "Manager without a department, or non-ADMIN includeDeleted request.")
     })
     public ResponseEntity<Page<RequestResponseDto>> findAll(
             @Parameter(description = "Filter by status", example = "PENDING") @RequestParam(required = false) RequestStatus status,
@@ -129,7 +130,8 @@ public class RequestController {
             @ApiResponse(responseCode = "204", description = "Request deleted."),
             @ApiResponse(responseCode = "401", description = "Missing or invalid JWT."),
             @ApiResponse(responseCode = "403", description = "Not the owner or outside scope."),
-            @ApiResponse(responseCode = "404", description = "Request not found.")
+            @ApiResponse(responseCode = "404", description = "Request not found."),
+            @ApiResponse(responseCode = "409", description = "Only PENDING requests can be deleted.")
     })
     public ResponseEntity<Void> delete(
             @Parameter(description = "Request id", example = "1") @PathVariable Long id,
@@ -145,13 +147,14 @@ public class RequestController {
             @ApiResponse(responseCode = "200", description = "Request moved to IN_PROGRESS.",
                     content = @Content(schema = @Schema(implementation = RequestResponseDto.class))),
             @ApiResponse(responseCode = "401", description = "Missing or invalid JWT."),
-            @ApiResponse(responseCode = "403", description = "EMPLOYEE caller."),
+            @ApiResponse(responseCode = "403", description = "EMPLOYEE caller or manager outside the request department."),
             @ApiResponse(responseCode = "404", description = "Request not found."),
             @ApiResponse(responseCode = "409", description = "Illegal transition for current status.")
     })
     public ResponseEntity<RequestResponseDto> startProgress(
-            @Parameter(description = "Request id", example = "1") @PathVariable Long id) {
-        return ResponseEntity.ok(requestService.startProgress(id));
+            @Parameter(description = "Request id", example = "1") @PathVariable Long id,
+            @Parameter(hidden = true) @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(requestService.startProgress(id, principal));
     }
 
     @PatchMapping("/{id}/approve")
@@ -161,13 +164,14 @@ public class RequestController {
             @ApiResponse(responseCode = "200", description = "Request approved.",
                     content = @Content(schema = @Schema(implementation = RequestResponseDto.class))),
             @ApiResponse(responseCode = "401", description = "Missing or invalid JWT."),
-            @ApiResponse(responseCode = "403", description = "EMPLOYEE caller."),
+            @ApiResponse(responseCode = "403", description = "EMPLOYEE caller or manager outside the request department."),
             @ApiResponse(responseCode = "404", description = "Request not found."),
             @ApiResponse(responseCode = "409", description = "Illegal transition, e.g. approving a PENDING or REJECTED request.")
     })
     public ResponseEntity<RequestResponseDto> approve(
-            @Parameter(description = "Request id", example = "1") @PathVariable Long id) {
-        return ResponseEntity.ok(requestService.approve(id));
+            @Parameter(description = "Request id", example = "1") @PathVariable Long id,
+            @Parameter(hidden = true) @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(requestService.approve(id, principal));
     }
 
     @PatchMapping("/{id}/reject")
@@ -178,14 +182,15 @@ public class RequestController {
                     content = @Content(schema = @Schema(implementation = RequestResponseDto.class))),
             @ApiResponse(responseCode = "400", description = "Validation failure or malformed JSON."),
             @ApiResponse(responseCode = "401", description = "Missing or invalid JWT."),
-            @ApiResponse(responseCode = "403", description = "EMPLOYEE caller."),
+            @ApiResponse(responseCode = "403", description = "EMPLOYEE caller or manager outside the request department."),
             @ApiResponse(responseCode = "404", description = "Request not found."),
             @ApiResponse(responseCode = "409", description = "Illegal transition for current status.")
     })
     public ResponseEntity<RequestResponseDto> reject(
             @Parameter(description = "Request id", example = "1") @PathVariable Long id,
-            @Valid @RequestBody RejectRequestDto dto) {
-        return ResponseEntity.ok(requestService.reject(id, dto));
+            @Valid @RequestBody RejectRequestDto dto,
+            @Parameter(hidden = true) @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(requestService.reject(id, dto, principal));
     }
 
     @PatchMapping("/{id}/assign")
@@ -196,14 +201,15 @@ public class RequestController {
                     content = @Content(schema = @Schema(implementation = RequestResponseDto.class))),
             @ApiResponse(responseCode = "400", description = "Validation failure or malformed JSON."),
             @ApiResponse(responseCode = "401", description = "Missing or invalid JWT."),
-            @ApiResponse(responseCode = "403", description = "EMPLOYEE caller."),
+            @ApiResponse(responseCode = "403", description = "EMPLOYEE caller or manager outside the request department."),
             @ApiResponse(responseCode = "404", description = "Request or assignee not found."),
             @ApiResponse(responseCode = "409", description = "Illegal transition for current status.")
     })
     public ResponseEntity<RequestResponseDto> assign(
             @Parameter(description = "Request id", example = "1") @PathVariable Long id,
-            @Valid @RequestBody AssignRequestDto dto) {
-        return ResponseEntity.ok(requestService.assign(id, dto));
+            @Valid @RequestBody AssignRequestDto dto,
+            @Parameter(hidden = true) @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(requestService.assign(id, dto, principal));
     }
 
     @PatchMapping("/{id}/cancel")
