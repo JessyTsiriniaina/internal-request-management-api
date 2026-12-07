@@ -118,7 +118,7 @@ class RequestServiceTest {
                 .thenReturn(Optional.of(request(10L, RequestStatus.PENDING, creator)));
         when(requestRepository.save(any(Request.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        var response = requestService.startProgress(10L);
+        var response = requestService.startProgress(10L, principal(admin()));
         assertEquals(RequestStatus.IN_PROGRESS, response.status());
     }
 
@@ -129,19 +129,51 @@ class RequestServiceTest {
         when(requestRepository.findByIdAndDeletedFalse(10L))
                 .thenReturn(Optional.of(request(10L, status, creator)));
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> requestService.startProgress(10L));
+        BusinessException ex =
+                assertThrows(BusinessException.class, () -> requestService.startProgress(10L, principal(admin())));
         assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+    }
+
+    @Test
+    void startProgress_asEmployee_throwsForbidden() {
+        User creator = user(1L, "emp@local.test", UserRole.EMPLOYEE, null);
+        when(requestRepository.findByIdAndDeletedFalse(10L))
+                .thenReturn(Optional.of(request(10L, RequestStatus.PENDING, creator)));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> requestService.startProgress(10L, principal(creator)));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+        verify(requestRepository, never()).save(any());
     }
 
     @Test
     void approve_inProgress_ok() {
         User creator = user(1L, "emp@local.test", UserRole.EMPLOYEE, null);
+        User admin = admin();
         when(requestRepository.findByIdAndDeletedFalse(10L))
                 .thenReturn(Optional.of(request(10L, RequestStatus.IN_PROGRESS, creator)));
+        when(userRepository.findById(admin.getId())).thenReturn(Optional.of(admin));
         when(requestRepository.save(any(Request.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        var response = requestService.approve(10L);
+        var response = requestService.approve(10L, principal(admin));
         assertEquals(RequestStatus.APPROVED, response.status());
+    }
+
+    @Test
+    void approve_systemCommentAuthoredByActingManager() {
+        Department department = department(1L, "IT");
+        User creator = user(1L, "emp@local.test", UserRole.EMPLOYEE, department);
+        User manager = user(2L, "mgr@local.test", UserRole.MANAGER, department);
+        Request request = request(10L, RequestStatus.IN_PROGRESS, creator);
+        when(requestRepository.findByIdAndDeletedFalse(10L)).thenReturn(Optional.of(request));
+        when(userRepository.findById(manager.getId())).thenReturn(Optional.of(manager));
+        when(requestRepository.save(any(Request.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        requestService.approve(10L, principal(manager));
+
+        var comment = request.getComments().get(request.getComments().size() - 1);
+        assertEquals(manager.getId(), comment.getAuthor().getId());
+        assertEquals("Request approved", comment.getContent());
     }
 
     @ParameterizedTest
@@ -151,8 +183,47 @@ class RequestServiceTest {
         when(requestRepository.findByIdAndDeletedFalse(10L))
                 .thenReturn(Optional.of(request(10L, status, creator)));
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> requestService.approve(10L));
+        BusinessException ex =
+                assertThrows(BusinessException.class, () -> requestService.approve(10L, principal(admin())));
         assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+    }
+
+    @Test
+    void approve_asEmployee_throwsForbidden() {
+        User creator = user(1L, "emp@local.test", UserRole.EMPLOYEE, null);
+        when(requestRepository.findByIdAndDeletedFalse(10L))
+                .thenReturn(Optional.of(request(10L, RequestStatus.IN_PROGRESS, creator)));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> requestService.approve(10L, principal(creator)));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+        verify(requestRepository, never()).save(any());
+    }
+
+    @Test
+    void approve_asManagerWithoutDepartment_throwsForbidden() {
+        User creator = user(1L, "emp@local.test", UserRole.EMPLOYEE, null);
+        User manager = user(2L, "mgr@local.test", UserRole.MANAGER, null);
+        when(requestRepository.findByIdAndDeletedFalse(10L))
+                .thenReturn(Optional.of(request(10L, RequestStatus.IN_PROGRESS, creator)));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> requestService.approve(10L, principal(manager)));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+    }
+
+    @Test
+    void approve_asManagerOtherDepartment_throwsForbidden() {
+        Department ownDepartment = department(1L, "IT");
+        Department otherDepartment = department(2L, "Finance");
+        User creator = user(1L, "emp@local.test", UserRole.EMPLOYEE, otherDepartment);
+        User manager = user(2L, "mgr@local.test", UserRole.MANAGER, ownDepartment);
+        when(requestRepository.findByIdAndDeletedFalse(10L))
+                .thenReturn(Optional.of(request(10L, RequestStatus.IN_PROGRESS, creator)));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> requestService.approve(10L, principal(manager)));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
     }
 
     @Test
@@ -161,19 +232,21 @@ class RequestServiceTest {
         when(requestRepository.findByIdAndDeletedFalse(10L))
                 .thenReturn(Optional.of(request(10L, RequestStatus.PENDING, creator)));
 
-        BusinessException ex = assertThrows(
-                BusinessException.class, () -> requestService.reject(10L, new RejectRequestDto("no budget")));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> requestService.reject(10L, new RejectRequestDto("no budget"), principal(admin())));
         assertEquals(HttpStatus.CONFLICT, ex.getStatus());
     }
 
     @Test
     void reject_inProgress_ok() {
         User creator = user(1L, "emp@local.test", UserRole.EMPLOYEE, null);
+        User admin = admin();
         when(requestRepository.findByIdAndDeletedFalse(10L))
                 .thenReturn(Optional.of(request(10L, RequestStatus.IN_PROGRESS, creator)));
+        when(userRepository.findById(admin.getId())).thenReturn(Optional.of(admin));
         when(requestRepository.save(any(Request.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        var response = requestService.reject(10L, new RejectRequestDto("no budget"));
+        var response = requestService.reject(10L, new RejectRequestDto("no budget"), principal(admin));
         assertEquals(RequestStatus.REJECTED, response.status());
         assertEquals("no budget", response.rejectionReason());
     }
@@ -209,8 +282,33 @@ class RequestServiceTest {
                 .thenReturn(Optional.of(request(10L, status, creator)));
 
         BusinessException ex = assertThrows(
-                BusinessException.class, () -> requestService.assign(10L, new AssignRequestDto(2L)));
+                BusinessException.class, () -> requestService.assign(10L, new AssignRequestDto(2L), principal(admin())));
         assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+    }
+
+    @Test
+    void delete_pending_ok() {
+        User creator = user(1L, "emp@local.test", UserRole.EMPLOYEE, null);
+        Request request = request(10L, RequestStatus.PENDING, creator);
+        when(requestRepository.findByIdAndDeletedFalse(10L)).thenReturn(Optional.of(request));
+        when(requestRepository.save(any(Request.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        requestService.delete(10L, principal(creator));
+
+        assertEquals(true, request.isDeleted());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RequestStatus.class, names = {"IN_PROGRESS", "APPROVED", "REJECTED", "CANCELLED"})
+    void delete_nonPending_throwsConflict(RequestStatus status) {
+        User creator = user(1L, "emp@local.test", UserRole.EMPLOYEE, null);
+        when(requestRepository.findByIdAndDeletedFalse(10L))
+                .thenReturn(Optional.of(request(10L, status, creator)));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> requestService.delete(10L, principal(creator)));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+        verify(requestRepository, never()).save(any());
     }
 
     @Test
@@ -230,6 +328,10 @@ class RequestServiceTest {
         User user = new User("Test", "User", email, "encoded-password", role, department);
         ReflectionTestUtils.setField(user, "id", id);
         return user;
+    }
+
+    private static User admin() {
+        return user(99L, "admin@local.test", UserRole.ADMIN, null);
     }
 
     private static Department department(Long id, String name) {

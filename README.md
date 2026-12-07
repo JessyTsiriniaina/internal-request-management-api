@@ -4,7 +4,7 @@ A production-ready REST API for managing internal requests in an organization, b
 
 Employees submit leave, equipment, purchase, IT-support or other requests; managers move them through a strict workflow (`PENDING → IN_PROGRESS → APPROVED | REJECTED`, plus `CANCELLED`); admins manage users and departments. Every read and write is scoped by role, ownership and department.
 
-> Why this project exists: it demonstrates a professional backend engineering workflow — layered architecture, hand-written DTO mapping, validation, centralized error handling, JWT auth with RBAC, Flyway migrations, a Dockerized deployment, and a 57-test suite (unit + integration).
+> Why this project exists: it demonstrates a professional backend engineering workflow — layered architecture, hand-written DTO mapping, validation, centralized error handling, JWT auth with RBAC, Flyway migrations, a Dockerized deployment, and an 85-test suite (unit + integration).
 
 ---
 
@@ -24,11 +24,17 @@ Employees submit leave, equipment, purchase, IT-support or other requests; manag
 - **Reference data**: 5 departments and 5 request types seeded by `V7`
   - Read-only `GET /api/request-types` and `GET /api/request-types/{id}`
 - **Filtering**: by `status`, `priority`, `typeId`, `createdById`, `assignedToId`, `department` (id or name), `includeDeleted`, `page`, `size` and `sort`
+  - Sort properties are allowlisted per resource; invalid values return `400`
+  - Page size is capped at 100; `includeDeleted=true` is `ADMIN`-only (`403` otherwise)
+- **Access scope**: read/write scope is enforced in the service layer as well as by `@PreAuthorize`
+  - `MANAGER` actions are department-scoped; a manager without a department is denied
+  - Comments follow the same read scope as their request
+- **CORS**: disabled by default; enable explicitly with `CORS_ALLOWED_ORIGINS`
 - **Validation**: Bean Validation on DTOs + explicit business rules in services
 - **Error handling**: uniform `ErrorResponse` JSON from focused `@RestControllerAdvice` handlers (400/401/403/404/405/409/415)
 - **OpenAPI / Swagger UI**: documented endpoints, request/response schemas, bearer auth
 - **Database migrations**: Flyway versioned SQL, validated at startup (`ddl-auto: validate`)
-- **Tests**: 57 tests — service unit tests (Mockito) and integration tests (`MockMvc` + real JWTs against local PostgreSQL)
+- **Tests**: 85 tests — service unit tests (Mockito) and integration tests (`MockMvc` + real JWTs against local PostgreSQL)
 
 ---
 
@@ -97,6 +103,9 @@ DB_PASSWORD=change-me
 JWT_SECRET=change-me-to-a-very-long-random-secret-key-for-hs512
 
 JWT_EXPIRATION_MS=3600000
+
+# Comma-separated browser origins allowed to call the API (empty = CORS disabled)
+CORS_ALLOWED_ORIGINS=http://localhost:3000
 ```
 
 Adjust `DB_URL` / `DB_USERNAME` to match your local PostgreSQL role. The app refuses to start without a valid `JWT_SECRET`.
@@ -146,6 +155,7 @@ All configuration is environment-driven (never hard-coded):
 | `DB_NAME`             | Database name (Docker only)                        | `internal_request_management`  |
 | `JWT_SECRET`          | base64-encoded HMAC key (≥ 32 bytes)               | — (required)                   |
 | `JWT_EXPIRATION_MS`   | Access token lifetime in ms                        | `3600000` (1 hour)             |
+| `CORS_ALLOWED_ORIGINS`| Comma-separated allowed browser origins            | empty (CORS disabled)          |
 | `API_PORT`            | Host port mapped to the API container              | `8080`                         |
 | `TEST_DB_URL`         | JDBC URL used by the `test` profile                 | local test DB                  |
 | `TEST_DB_USERNAME`    | Test database user                                 | `DB_USERNAME` fallback         |
@@ -306,10 +316,10 @@ Base path: `/api` (all controllers are prefixed automatically). Public routes do
 | Method | Endpoint                                                   | Description                                      | Errors           |
 |--------|------------------------------------------------------------|--------------------------------------------------|------------------|
 | POST   | `/api/requests`                                            | Create a request                                 | 400, 401, 404    |
-| GET    | `/api/requests`                                            | List requests (filter + paginate)                | 400, 401         |
+| GET    | `/api/requests`                                            | List requests (filter + paginate)                | 400, 401, 403    |
 | GET    | `/api/requests/{id}`                                       | Get one request                                  | 401, 403, 404    |
 | PUT    | `/api/requests/{id}`                                       | Replace a `PENDING` request                      | 400, 401, 403, 404, 409 |
-| DELETE | `/api/requests/{id}`                                       | Soft-delete a request                            | 401, 403, 404    |
+| DELETE | `/api/requests/{id}`                                       | Soft-delete a `PENDING` request                  | 401, 403, 404, 409 |
 | PATCH  | `/api/requests/{id}/start-progress`                        | `PENDING` → `IN_PROGRESS` (MANAGER/ADMIN)         | 401, 403, 404, 409 |
 | PATCH  | `/api/requests/{id}/approve`                               | `IN_PROGRESS` → `APPROVED` (MANAGER/ADMIN)        | 401, 403, 404, 409 |
 | PATCH  | `/api/requests/{id}/reject`                                | `IN_PROGRESS` → `REJECTED`, reason required       | 400, 401, 403, 404, 409 |
@@ -320,8 +330,8 @@ Base path: `/api` (all controllers are prefixed automatically). Public routes do
 
 | Method | Endpoint                                              | Description                                  | Errors        |
 |--------|-------------------------------------------------------|----------------------------------------------|---------------|
-| POST   | `/api/requests/{requestId}/comments`                  | Append a comment to a request                | 400, 401, 404 |
-| GET    | `/api/requests/{requestId}/comments`                  | List comments for a request                  | 401, 404      |
+| POST   | `/api/requests/{requestId}/comments`                  | Append a comment to a request                | 400, 401, 403, 404 |
+| GET    | `/api/requests/{requestId}/comments`                  | List comments for a request                  | 400, 401, 403, 404 |
 | DELETE | `/api/requests/{requestId}/comments/{commentId}`      | Soft-delete a comment (author/manager/admin) | 401, 403, 404 |
 
 `GET /api/requests` query parameters:
@@ -334,12 +344,13 @@ Base path: `/api` (all controllers are prefixed automatically). Public routes do
 | `createdById`   | long    | Creator id                                                        |
 | `assignedToId`  | long    | Assignee id                                                       |
 | `department`    | string  | Department id **or** name                                         |
-| `includeDeleted`| boolean | Include soft-deleted requests                                     |
+| `includeDeleted`| boolean | Include soft-deleted requests (`ADMIN` only, else `403`)          |
 | `page`          | int     | Zero-based page index                                             |
-| `size`          | int     | Page size                                                         |
-| `sort`          | string  | Spring Data sort expression, e.g. `createdAt,desc`                 |
+| `size`          | int     | Page size (capped at 100)                                         |
+| `sort`          | string  | Allowlisted sort property, e.g. `createdAt,desc`                  |
 
 > A numeric `department` value is interpreted as an id; any other value is matched against the department name.
+> Unknown `sort` properties return `400`. Sortable request fields: `id`, `title`, `status`, `priority`, `createdAt`, `updatedAt`, `startedAt`, `approvedAt`, `rejectedAt`, `cancelledAt`.
 
 ---
 
@@ -506,10 +517,10 @@ Hibernate runs with `ddl-auto: validate`, so schema drift fails loudly at boot i
 ./mvnw test
 ```
 
-The suite (57 tests) covers:
+The suite (85 tests) covers:
 
-- **Service unit tests** (Mockito) — workflow transitions, ownership/department rules, `URGENT` justification, duplicate email/name conflicts
-- **Integration tests** (`MockMvc` + real JWTs) — registration/login, request lifecycle, seeded reference data, error envelopes
+- **Service unit tests** (Mockito) — workflow transitions, ownership/department rules, `URGENT` justification, duplicate email/name conflicts, service-level role/department gates, delete-state guard, system-comment authorship
+- **Integration tests** (`MockMvc` + real JWTs) — registration/login, request lifecycle, seeded reference data, error envelopes, `includeDeleted` scoping, sort validation, page-size cap, comment read scope, CORS preflight
 - **Error handling tests** — 400 for invalid enum/JSON parameters, 404 for unknown URLs, 405 for wrong methods, 415 for unsupported media types, 401 filter-chain envelope
 
 Integration tests use a dedicated local PostgreSQL database, created once:

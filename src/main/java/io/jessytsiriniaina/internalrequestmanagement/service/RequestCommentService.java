@@ -12,7 +12,9 @@ import io.jessytsiriniaina.internalrequestmanagement.mapper.RequestCommentMapper
 import io.jessytsiriniaina.internalrequestmanagement.repository.RequestCommentRepository;
 import io.jessytsiriniaina.internalrequestmanagement.repository.RequestRepository;
 import io.jessytsiriniaina.internalrequestmanagement.repository.UserRepository;
+import io.jessytsiriniaina.internalrequestmanagement.security.RequestAccessGuard;
 import io.jessytsiriniaina.internalrequestmanagement.security.UserPrincipal;
+import io.jessytsiriniaina.internalrequestmanagement.validation.PageableValidator;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -38,6 +40,7 @@ public class RequestCommentService {
 
     public RequestCommentResponseDto create(Long requestId, CreateRequestCommentDto dto, UserPrincipal principal) {
         Request request = getActiveRequestOrThrow(requestId);
+        RequestAccessGuard.checkReadAccess(request, principal);
 
         Long authorIdParam = principal != null ? principal.getId() : dto.authorId();
         if (authorIdParam == null) {
@@ -56,13 +59,13 @@ public class RequestCommentService {
         return RequestCommentMapper.toResponse(saved);
     }
 
-    public RequestCommentResponseDto create(Long requestId, CreateRequestCommentDto dto) {
-        return create(requestId, dto, null);
-    }
-
     @Transactional(readOnly = true)
-    public Page<RequestCommentResponseDto> findAll(Long requestId, Boolean includeDeleted, Pageable pageable) {
-        getRequestOrThrow(requestId);
+    public Page<RequestCommentResponseDto> findAll(
+            Long requestId, Boolean includeDeleted, Pageable pageable, UserPrincipal principal) {
+        RequestAccessGuard.checkIncludeDeleted(includeDeleted, principal);
+        PageableValidator.validate(pageable, PageableValidator.COMMENT_SORT);
+        Request request = getRequestOrThrow(requestId);
+        RequestAccessGuard.checkReadAccess(request, principal);
 
         boolean withDeleted = Boolean.TRUE.equals(includeDeleted);
         Page<RequestComment> page =
@@ -73,7 +76,8 @@ public class RequestCommentService {
     }
 
     public void delete(Long requestId, Long commentId, UserPrincipal principal) {
-        getActiveRequestOrThrow(requestId);
+        Request request = getActiveRequestOrThrow(requestId);
+        RequestAccessGuard.checkReadAccess(request, principal);
 
         RequestComment comment =
                 requestCommentRepository
@@ -90,10 +94,6 @@ public class RequestCommentService {
 
         comment.softDelete();
         requestCommentRepository.save(comment);
-    }
-
-    public void delete(Long requestId, Long commentId) {
-        delete(requestId, commentId, null);
     }
 
     private Request getActiveRequestOrThrow(Long requestId) {
